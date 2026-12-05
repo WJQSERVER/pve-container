@@ -1,0 +1,278 @@
+name: Daily upstream sync
+
+# Daily bot: fetch the canonical Proxmox git upstream (not the GitHub
+# mirror), detect whether the patch branch is behind upstream, rebase the
+# patch onto the latest upstream, validate it, and open a PR.
+#
+# Scheduled workflows only run from the default branch, so this file must
+# live on `master` of the fork to take effect.
+#
+# Optional secret:
+#   SYNC_PR_TOKEN  - PAT of the fork owner. When set, the bot opens the PR
+#                    against the upstream GitHub repo (proxmox/pve-container).
+#                    When unset, it opens a PR inside this fork instead
+#                    (sync branch -> master) for review.
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # daily at 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      patch_branch:
+        description: 'Patch branch to rebase onto upstream'
+        required: false
+        default: 'lxc-veth-queues'
+      dry_run:
+        description: 'Fetch and build the sync branch locally, but do not push or open a PR'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: daily-upstream-sync
+  cancel-in-progress: false
+
+env:
+  PATCH_BRANCH: ${{ inputs.patch_branch || 'lxc-veth-queues' }}
+  UPSTREAM_URL: https://git.proxmox.com/git/pve-container.git
+  UPSTREAM_BASE: master
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure bot identity
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Build rebased sync branch from canonical upstream
+        id: build
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          # Fetch the canonical upstream directly (not the GitHub mirror)
+          # and refresh all fork branches.
+          git fetch --no-tags "$UPSTREAM_URL" "+refs/heads/${UPSTREAM_BASE}:refs/remotes/upstream/${UPSTREAM_BASE}"
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*'
+
+          upstream_sha=$(git rev-parse "upstream/${UPSTREAM_BASE}")
+          upstream_short=$(git rev-parse --short=12 "upstream/${UPSTREAM_BASE}")
+
+          if ! git rev-parse --verify "origin/${PATCH_BRANCH}" >/dev/null 2>&1; then
+            echo "::error::Patch branch '${PATCH_BRANCH}' not found on origin."
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          patch_sha=$(git rev-parse "origin/${PATCH_BRANCH}")
+          base=$(git merge-base "upstream/${UPSTREAM_BASE}" "origin/${PATCH_BRANCH}")
+
+          {
+            echo "### Daily upstream sync"
+            echo ""
+            echo "- Canonical upstream: $UPSTREAM_URL"
+            echo "- Upstream ${UPSTREAM_BASE}: \`$upstream_sha\`"
+            echo "- Patch branch ${PATCH_BRANCH}: \`$patch_sha\`"
+            echo "- Merge base: \`$base\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$base" = "$upstream_sha" ]; then
+            echo "Patch branch is already based on the latest upstream. Nothing to do."
+            echo "Patch branch is already up to date with upstream." >> "$GITHUB_STEP_SUMMARY"
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          sync_branch="bot/sync/${PATCH_BRANCH}-${upstream_short}"
+          echo "sync_branch=${sync_branch}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${upstream_sha}" >> "$GITHUB_OUTPUT"
+          echo "upstream_short=${upstream_short}" >> "$GITHUB_OUTPUT"
+          echo "base_sha=${base}" >> "$GITHUB_OUTPUT"
+
+          git checkout -B "$sync_branch" "upstream/${UPSTREAM_BASE}"
+
+          msg_file="$(mktemp)"
+          have_msg=false
+          conflict=false
+          conflict_files=""
+
+          for c in $(git rev-list --reverse "${base}..origin/${PATCH_BRANCH}"); do
+            files=$(git diff-tree --no-commit-id --name-only -r "$c")
+            non_wf=$(printf '%s\n' "$files" | grep -v '^\.github/workflows/' || true)
+            if [ -n "$non_wf" ] && [ "$have_msg" = false ]; then
+              git log -1 --format=%B "$c" > "$msg_file"
+              have_msg=true
+            fi
+            if ! git cherry-pick "$c"; then
+              conflict=true
+              conflict_files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+              git cherry-pick --abort || true
+              git reset --hard "upstream/${UPSTREAM_BASE}" >/dev/null 2>&1 || true
+              break
+            fi
+          done
+
+          if [ "$conflict" = true ]; then
+            echo "Rebase conflict while applying the patch branch onto upstream/${UPSTREAM_BASE}."
+            echo "Conflicting files: ${conflict_files}" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "conflicting files: ${conflict_files}"
+              echo "upstream commit: ${upstream_sha}"
+              echo "patch branch: ${PATCH_BRANCH}"
+            } > conflict-info.txt
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Squash into a single commit and drop fork-only workflow files
+          # (when they do not exist in the canonical upstream), so the PR
+          # against upstream stays clean.
+          git reset --soft "upstream/${UPSTREAM_BASE}"
+          for f in .github/workflows/ci.yml .github/workflows/daily-sync.yml; do
+            if ! git cat-file -e "upstream/${UPSTREAM_BASE}:${f}" 2>/dev/null; then
+              git rm -q --ignore-unmatch "$f" || true
+            fi
+          done
+
+          if git diff --cached --quiet; then
+            echo "No non-workflow changes after rebase; nothing to PR."
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          [ -s "$msg_file" ] || echo "sync: rebase ${PATCH_BRANCH} onto upstream/${UPSTREAM_BASE}" > "$msg_file"
+          git commit -q -F "$msg_file"
+          cp "$msg_file" patch-msg.txt
+
+          echo "Built sync branch ${sync_branch} from upstream ${upstream_short}."
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+          echo "should_sync=true" >> "$GITHUB_OUTPUT"
+
+      - name: Report rebase conflict as an issue
+        if: steps.build.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          short="${{ steps.build.outputs.upstream_short }}"
+          title="Sync conflict: ${PATCH_BRANCH} vs upstream ${short}"
+          body=$(cat conflict-info.txt)
+          existing=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // ""')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "${{ github.repository }}" --body "Still conflicting after rebase attempt.
+
+          ${body}"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$title" --body "The daily sync bot could not rebase \`${PATCH_BRANCH}\` onto the latest canonical upstream.
+
+          ${body}
+
+          Please resolve manually, then push the updated patch branch."
+          fi
+          echo "Conflict reported as issue (existing: ${existing:-none})." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate rebased patch
+        if: steps.build.outputs.should_sync == 'true'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libppi-perl
+          git diff --check "upstream/${UPSTREAM_BASE}" HEAD
+          changed=$(git diff --name-only "upstream/${UPSTREAM_BASE}" HEAD -- '*.pm' '*.pl')
+          if [ -n "$changed" ]; then
+            printf '%s\n' "$changed" | xargs perl -MPPI -e '
+              my $fail = 0;
+              for my $f (@ARGV) {
+                my $doc = PPI::Document->new($f);
+                if ($doc) { print "$f: OK\n"; }
+                else { print "$f: PARSE FAIL\n"; $fail = 1; }
+              }
+              exit($fail);
+            '
+          fi
+          echo "Validation passed (whitespace + Perl parse)."
+
+      - name: Prepare PR body
+        if: steps.build.outputs.should_sync == 'true'
+        shell: bash
+        run: |
+          {
+            echo "## Daily sync summary"
+            echo ""
+            echo "- Canonical upstream: \`$UPSTREAM_URL\`"
+            echo "- Upstream commit: \`${{ steps.build.outputs.upstream_sha }}\`"
+            echo "- Previous merge base: \`${{ steps.build.outputs.base_sha }}\`"
+            echo "- Patch branch: \`${PATCH_BRANCH}\`"
+            echo "- Sync branch: \`${{ steps.build.outputs.sync_branch }}\`"
+            echo ""
+            echo "This branch rebases/squashes the patch branch onto the latest"
+            echo "canonical upstream. Fork-only \`.github/workflows/*\` files are"
+            echo "excluded. Validation: \`git diff --check\` and PPI Perl parse."
+            echo ""
+            echo "Original patch message:"
+            echo ""
+            echo '```'
+            cat patch-msg.txt
+            echo '```'
+          } > pr-body.md
+          cat pr-body.md
+
+      - name: Push sync branch
+        if: steps.build.outputs.should_sync == 'true' && inputs.dry_run != true
+        shell: bash
+        run: |
+          git push -f origin "HEAD:${{ steps.build.outputs.sync_branch }}"
+
+      - name: Open or update PR (upstream if token set, else fork-internal)
+        if: steps.build.outputs.should_sync == 'true' && inputs.dry_run != true
+        env:
+          SYNC_PR_TOKEN: ${{ secrets.SYNC_PR_TOKEN }}
+        shell: bash
+        run: |
+          sync_branch="${{ steps.build.outputs.sync_branch }}"
+          title=$(head -n 1 patch-msg.txt)
+          if [ -n "${SYNC_PR_TOKEN:-}" ]; then
+            export GH_TOKEN="$SYNC_PR_TOKEN"
+            head_ref="${{ github.repository_owner }}:${sync_branch}"
+            existing=$(gh pr list --repo proxmox/pve-container --head "$head_ref" --state open --json number,url --jq '.[0].url // ""')
+            if [ -n "$existing" ]; then
+              echo "PR already exists: $existing -- commenting with sync update."
+              gh pr comment "$existing" --body "Sync branch updated by the daily bot against upstream \`${{ steps.build.outputs.upstream_short }}\`."
+            else
+              url=$(gh pr create --repo proxmox/pve-container --base master --head "$head_ref" --title "$title" --body-file pr-body.md)
+              echo "Created upstream PR: $url" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            export GH_TOKEN="${{ github.token }}"
+            existing=$(gh pr list --repo "${{ github.repository }}" --head "$sync_branch" --state open --json number,url --jq '.[0].url // ""')
+            if [ -n "$existing" ]; then
+              echo "Fork PR already exists: $existing -- commenting with sync update."
+              gh pr comment "$existing" --repo "${{ github.repository }}" --body "Sync branch updated by the daily bot against canonical upstream \`${{ steps.build.outputs.upstream_short }}\` (git.proxmox.com)."
+            else
+              url=$(gh pr create --repo "${{ github.repository }}" --base master --head "$sync_branch" --title "[sync] $title" --body-file pr-body.md)
+              echo "Created fork PR: $url" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+      - name: Dry run notice
+        if: steps.build.outputs.should_sync == 'true' && inputs.dry_run == true
+        run: |
+          echo "Dry run: sync branch was built and validated locally in the runner, but not pushed and no PR was created."
+          echo "Dry run only; nothing pushed." >> "$GITHUB_STEP_SUMMARY"
