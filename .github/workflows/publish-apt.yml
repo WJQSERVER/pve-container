@@ -45,21 +45,33 @@ jobs:
       image: debian:13
     timeout-minutes: 45
     steps:
-      - name: Install tooling and Proxmox apt source
+      - name: Install minimal tooling for checkout
         run: |
           apt-get update
-          apt-get install -y curl gnupg git reprepro devscripts equivs dpkg-dev
-          curl -fsSL https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg \
-            | gpg --dearmor -o /usr/share/keyrings/proxmox.gpg
-          echo "deb [signed-by=/usr/share/keyrings/proxmox.gpg] http://download.proxmox.com/debian/pve trixie pve-no-subscription" \
-            | tee /etc/apt/sources.list.d/proxmox.list
-          apt-get update
+          apt-get install -y curl gnupg git
 
       - name: Checkout patch branch
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref_name }}
           fetch-depth: 1
+
+      - name: Cache APT archives
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-debs-debian13-${{ hashFiles('debian/control') }}
+          restore-keys: |
+            apt-debs-debian13-
+
+      - name: Install tooling and Proxmox apt source
+        run: |
+          curl -fsSL https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg \
+            | gpg --dearmor -o /usr/share/keyrings/proxmox.gpg
+          echo "deb [signed-by=/usr/share/keyrings/proxmox.gpg] http://download.proxmox.com/debian/pve trixie pve-no-subscription" \
+            | tee /etc/apt/sources.list.d/proxmox.list
+          apt-get update
+          apt-get install -y reprepro devscripts equivs dpkg-dev
 
       - name: Stamp local version
         id: version
