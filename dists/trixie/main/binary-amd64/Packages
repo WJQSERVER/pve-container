@@ -1,0 +1,17 @@
+Package: pve-container
+Version: 6.1.29+tamaki20261205180848
+Architecture: all
+Maintainer: Proxmox Support Team <support@proxmox.com>
+Installed-Size: 758
+Depends: binutils, file, isc-dhcp-client, libpve-access-control (>= 9.0.7~), libpve-cluster-perl (>= 9.1.10), libpve-common-perl (>= 9.1.18~), libpve-guest-common-perl (>= 6.0.15), libpve-network-perl (>= 0.8.3), libpve-rs-perl (>= 0.11~), libpve-storage-perl (>= 9.1.17), lxc-pve (>= 6.0.5-3~~), proxmox-termproxy (>= 2.1.0), pve-cluster (>= 9.1.13), pve-firewall (>= 6.0.1), pve-ha-manager (>= 5.0.3), pve-lxc-syscalld, proxmox-backup-client (>= 3.2.3-1), xz-utils, perl:any
+Breaks: pve-manager (<< 9.2.22)
+Priority: optional
+Section: perl
+Filename: pool/main/p/pve-container/pve-container_6.1.29+tamaki20261205180848_all.deb
+Size: 179252
+SHA256: 89795c440c34c74f1f502b704629667c99c9c68641e1ee4563ece01a6f395737
+SHA1: 459aa6e5ce9efd42486ac6f0144112204c283959
+MD5sum: 3a39274bb497535cc6033243efa70334
+Description: Proxmox VE Container management tool
+ Tool to manage Linux Containers on Proxmox VE.
+

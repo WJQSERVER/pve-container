@@ -1,0 +1,17 @@
+Codename: trixie
+Date: Sat, 05 Dec 2026 18:11:21 UTC
+Architectures: amd64
+Components: main
+Description: Locally patched PVE packages (tamaki)
+MD5Sum:
+ a3cffa7529d120e32fe73ca45e15dd5c 1054 main/binary-amd64/Packages
+ fbf0285b060bb93ebc6f546684ddde37 596 main/binary-amd64/Packages.gz
+ b81a96408a249c94ccd85ecb80106d39 87 main/binary-amd64/Release
+SHA1:
+ ed9d359c1cf7a3a3ddf303d396a0555c1b6418ec 1054 main/binary-amd64/Packages
+ f4b47d3b54ae794e8bda68dcf49edaefbd6bc2c0 596 main/binary-amd64/Packages.gz
+ a31349140281c1dc7ab0d1c4b6da658b91ef8a41 87 main/binary-amd64/Release
+SHA256:
+ f1f40aca7c40af9853c26152b325d692e6cbb7b3fd5d2ff863e51d77252d7568 1054 main/binary-amd64/Packages
+ fef7db5c3edf5b3ccd14b415e078b35b6cffbf1bc37bad391259928fe9e37818 596 main/binary-amd64/Packages.gz
+ c6d59a5567815da193a4a2472db6daa66274ac66b297497e31184dacd32916d0 87 main/binary-amd64/Release
