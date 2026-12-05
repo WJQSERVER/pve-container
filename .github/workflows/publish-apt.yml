@@ -145,9 +145,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
-          deb=$(ls -1t ./*.deb pve-container/deploy/*.deb 2>/dev/null | head -n 1)
+          deb=$(find . -maxdepth 2 -name 'pve-container_*.deb' -printf '%T@ %p\n' | sort -nr | cut -d' ' -f2- | head -n 1)
           if [ -z "$deb" ]; then
-            deb=$(find . -maxdepth 2 -name 'pve-container_*.deb' | head -n 1)
+            echo "::error::Built .deb not found."
+            exit 1
           fi
           echo "Publishing $deb (version $VERSION)"
           reprepro -b aptrepo includedeb trixie "$deb"
