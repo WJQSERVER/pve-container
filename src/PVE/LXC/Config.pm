@@ -909,7 +909,8 @@ our $netconf_desc = {
     queues => {
         type => 'integer',
         description => 'Number of veth queues (RX and TX) for this interface. '
-            . 'Takes effect when the container is (re)started.',
+            . 'Only takes effect when the container is (re)started; recreating the interface '
+            . 'of a running container (e.g. changing its name or MAC address) does not apply it.',
         minimum => 0,
         maximum => 16,
         optional => 1,
