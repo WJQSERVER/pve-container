@@ -858,6 +858,11 @@ sub update_lxc_config {
 
         $raw .= "lxc.net.$ind.mtu = $mtu\n";
 
+        if (my $queues = $d->{queues}) {
+            $raw .= "lxc.net.$ind.veth.n_rxqueues = $queues\n";
+            $raw .= "lxc.net.$ind.veth.n_txqueues = $queues\n";
+        }
+
         # Starting with lxc 4.0, we do not patch lxc to execute our up-scripts.
         if ($lxc_major >= 4) {
             $raw .= "lxc.net.$ind.script.up = /usr/share/lxc/lxcnetaddbr\n";
