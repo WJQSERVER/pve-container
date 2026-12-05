@@ -277,4 +277,20 @@ subtest 'missing MAC addresses of network devices are added' => sub {
         'valid device gets one');
 };
 
+subtest 'network device queues are parsed and validated' => sub {
+    my $net = PVE::LXC::Config->parse_lxc_network(
+        'name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:00:01,type=veth,queues=4',
+        1,
+    );
+    is($net->{queues}, 4, 'queues is parsed as an integer');
+    like(
+        PVE::LXC::Config->print_lxc_network($net),
+        qr/(?:^|,)queues=4(?:,|$)/,
+        'queues is written back to the network property string',
+    );
+
+    eval { PVE::LXC::Config->parse_lxc_network('name=eth0,bridge=vmbr0,queues=17', 1) };
+    like($@, qr/queues: value must have a maximum value of 16/, 'queues above the maximum fails');
+};
+
 done_testing();
