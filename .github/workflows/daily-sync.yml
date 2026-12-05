@@ -146,7 +146,7 @@ jobs:
           git reset --soft "upstream/${UPSTREAM_BASE}"
           for f in .github/workflows/ci.yml .github/workflows/daily-sync.yml; do
             if ! git cat-file -e "upstream/${UPSTREAM_BASE}:${f}" 2>/dev/null; then
-              git rm -q --ignore-unmatch "$f" || true
+              git rm -qf --ignore-unmatch "$f" || true
             fi
           done
 
