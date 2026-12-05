@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - lxc-veth-queues
+      - 'bot/**'
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install PPI (Perl parser)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libppi-perl
+
+      - name: Determine base commit
+        id: base
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Whitespace check
+        shell: bash
+        run: |
+          base="${{ steps.base.outputs.sha }}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "No base commit available, skipping diff check."
+            exit 0
+          fi
+          git diff --check "$base" "${{ github.sha }}"
+
+      - name: Perl syntax check (PPI parse)
+        shell: bash
+        run: |
+          base="${{ steps.base.outputs.sha }}"
+          files=""
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
+            files=$(git diff --name-only "$base" "${{ github.sha }}" -- '*.pm' '*.pl' || true)
+          fi
+          if [ -z "$files" ]; then
+            echo "No changed Perl files; parsing all Perl sources under src/."
+            files=$(find src -type f \( -name '*.pm' -o -name '*.pl' \) | sort)
+          fi
+          echo "Checking:"
+          printf '%s\n' "$files"
+          printf '%s\n' "$files" | xargs perl -MPPI -e '
+            my $fail = 0;
+            for my $f (@ARGV) {
+              my $doc = PPI::Document->new($f);
+              if ($doc) { print "$f: OK\n"; }
+              else { print "$f: PARSE FAIL\n"; $fail = 1; }
+            }
+            exit($fail);
+          '
