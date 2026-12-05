@@ -1299,7 +1299,7 @@ sub hotplug_net {
     run_in_ct_namespaces($vmid, ['net'], ['/sbin/ip', 'link', 'set', $eth, 'up']);
 
     my $done = { type => 'veth' };
-    foreach (qw(bridge tag firewall hwaddr name link_down)) {
+    foreach (qw(bridge tag firewall hwaddr name link_down queues)) {
         $done->{$_} = $newnet->{$_} if $newnet->{$_};
     }
     $conf->{$opt} = PVE::LXC::Config->print_lxc_network($done);
