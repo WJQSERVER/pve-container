@@ -32,31 +32,53 @@ jobs:
 
       - name: Determine base commit
         id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            sha="$PR_BASE_SHA"
           else
-            echo "sha=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+            sha="$BEFORE_SHA"
+          fi
+          if [ -z "$sha" ] || [ "$sha" = "0000000000000000000000000000000000000000" ]; then
+            echo "sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+            echo "Base object $sha not present locally, trying to fetch it..."
+            git fetch -q origin "$sha" || true
+          fi
+          if git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          else
+            echo "Base object $sha unavailable (e.g. force-pushed away); falling back to full-tree checks."
+            echo "sha=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Whitespace check
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          HEAD_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          base="${{ steps.base.outputs.sha }}"
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
-            echo "No base commit available, skipping diff check."
+          if [ -z "$BASE_SHA" ]; then
+            echo "No usable base commit, skipping diff check."
             exit 0
           fi
-          git diff --check "$base" "${{ github.sha }}"
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
 
       - name: Perl syntax check (PPI parse)
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          HEAD_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          base="${{ steps.base.outputs.sha }}"
           files=""
-          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
-            files=$(git diff --name-only "$base" "${{ github.sha }}" -- '*.pm' '*.pl' || true)
+          if [ -n "$BASE_SHA" ]; then
+            files=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- '*.pm' '*.pl' || true)
           fi
           if [ -z "$files" ]; then
             echo "No changed Perl files; parsing all Perl sources under src/."
