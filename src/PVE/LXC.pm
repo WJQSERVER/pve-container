@@ -858,6 +858,11 @@ sub update_lxc_config {
 
         $raw .= "lxc.net.$ind.mtu = $mtu\n";
 
+        if (my $queues = $d->{queues}) {
+            $raw .= "lxc.net.$ind.veth.n_rxqueues = $queues\n";
+            $raw .= "lxc.net.$ind.veth.n_txqueues = $queues\n";
+        }
+
         # Starting with lxc 4.0, we do not patch lxc to execute our up-scripts.
         if ($lxc_major >= 4) {
             $raw .= "lxc.net.$ind.script.up = /usr/share/lxc/lxcnetaddbr\n";
@@ -1294,7 +1299,7 @@ sub hotplug_net {
     run_in_ct_namespaces($vmid, ['net'], ['/sbin/ip', 'link', 'set', $eth, 'up']);
 
     my $done = { type => 'veth' };
-    foreach (qw(bridge tag firewall hwaddr name link_down)) {
+    foreach (qw(bridge tag firewall hwaddr name link_down queues)) {
         $done->{$_} = $newnet->{$_} if $newnet->{$_};
     }
     $conf->{$opt} = PVE::LXC::Config->print_lxc_network($done);

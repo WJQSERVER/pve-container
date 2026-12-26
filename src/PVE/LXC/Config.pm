@@ -906,6 +906,15 @@ our $netconf_desc = {
         maximum => 65535,
         optional => 1,
     },
+    queues => {
+        type => 'integer',
+        description => 'Number of veth queues (RX and TX) for this interface. '
+            . 'Only takes effect when the container is (re)started; recreating the interface '
+            . 'of a running container (e.g. changing its name or MAC address) does not apply it.',
+        minimum => 0,
+        maximum => 16,
+        optional => 1,
+    },
     ip => {
         type => 'string',
         format => 'pve-ipv4-config',
